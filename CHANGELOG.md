@@ -2,6 +2,8 @@
 
 ## Unreleased (fork only)
 
+- Document the stock StackChan macOS workflow and include layout-specific, non-flashing NVS helpers.
+
 - Add an optional single-device TLS gateway, short-lived WSS authorization and `flash_nvs.py --gateway`. No change to the default LAN server.
 
 ## macOS 0.1.2 (Preview)

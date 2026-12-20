@@ -4,6 +4,8 @@
 
 ## 部署（独立 Linux 主机、systemd、Go 1.26）
 
+**保留原配置？** 先阅读[原厂量产机单扇区实测](stock-stackchan.md)。该路线只执行下方第 1–4 步，跳过会覆盖 NVS 的第 5 步。
+
 1. **先限制上游**：语音服务只能监听 `127.0.0.1:12800`，管理页面只能监听回环地址。上游独立 Compose 默认会发布到所有接口，使用 Compose 时先把语音端口映射改成 `127.0.0.1:12800:12800`，重建并核实实际端口。不要直接开放上游、管理页或开启旧 HTTPS 拦截。网关使用专用域名和独占的 TCP 443。
 2. 在 `stackchan-server/server` 下执行 `CGO_ENABLED=0 go build -trimpath -o /tmp/device-gateway ./cmd/device-gateway`，把匹配服务器架构的二进制安装到 `/usr/local/bin/device-gateway`，属主 root，权限 0755。网关不读 Gemini 密钥。
 3. 在服务器上以 root 执行以下命令，**仅首次生成**设备专用随机密钥，勿上传、转发或保存在仓库内：

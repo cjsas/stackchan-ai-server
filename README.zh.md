@@ -2,6 +2,8 @@
 
 **此 fork 新增**：[单设备 HTTPS/WSS 公网网关](docs/device-gateway.md)。请勿将原有明文端口暴露到公网。
 
+[量产 StackChan 原厂固件接入 Gemini Live：Mac 单扇区修改实测](docs/stock-stackchan.md)。
+
 <p align="center"><img src="stackchan-server/logo.png" alt="戴手绘皇冠、带天使翅膀的 StackChan" width="200" height="200"></p>
 
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
