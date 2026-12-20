@@ -7,6 +7,8 @@ Requires ESP-IDF environment to be activated (idf.py / parttool.py must be on PA
 Usage:  python3 flash_nvs.py
 """
 
+import argparse
+import getpass
 import os
 import sys
 import csv
@@ -45,7 +47,7 @@ STRINGS = {
         "host_bad":      "That doesn't look like a valid IPv4 address or hostname. Try again.",
         "server_port":   "Enter the server port [12800]",
         "port_bad":      "That doesn't look like a valid TCP port. Try again.",
-        "confirm":       "WARNING: This replaces the entire NVS partition, including Wi-Fi and other settings. Back up needed NVS data first; Wi-Fi may need setup again.\nReady to write NVS to {port} with ota_url=http://{host}:{server_port}/xiaozhi/ota/\nProceed? [y/N]",
+        "confirm":       "WARNING: This replaces the entire NVS partition, including Wi-Fi and other settings. Back up needed NVS data first; Wi-Fi may need setup again.\nReady to write NVS to {port} with ota_url={display_url}\nProceed? [y/N]",
         "querying":      "Querying NVS partition size...",
         "size_found":    "NVS partition size: {size}",
         "generating":    "Generating NVS binary...",
@@ -69,7 +71,7 @@ STRINGS = {
         "host_bad":      "地址格式不正确，请输入 IPv4 地址或局域网主机名。",
         "server_port":   "请输入服务器端口 [12800]",
         "port_bad":      "端口格式不正确，请输入 1–65535 之间的 TCP 端口。",
-        "confirm":       "警告：将重写整个 NVS 分区，包括 Wi-Fi 和其他设置。需要保留时请先备份 NVS，写入后可能需要重新配网。\n即将向 {port} 写入 NVS，ota_url=http://{host}:{server_port}/xiaozhi/ota/\n确认继续？[y/N]",
+        "confirm":       "警告：将重写整个 NVS 分区，包括 Wi-Fi 和其他设置。需要保留时请先备份 NVS，写入后可能需要重新配网。\n即将向 {port} 写入 NVS，ota_url={display_url}\n确认继续？[y/N]",
         "querying":      "正在查询 NVS 分区大小...",
         "size_found":    "NVS 分区大小：{size}",
         "generating":    "正在生成 NVS 二进制文件...",
@@ -142,6 +144,13 @@ def validate_port(port):
     except (AttributeError, ValueError):
         return False
 
+def secure_ota_url(host, secret):
+    if (not validate_server_host(host) or host != host.strip()
+            or not re.fullmatch(r"[a-f0-9]{64}", secret)):
+        raise ValueError("Invalid gateway host or device key")
+    return f"https://{host}/xiaozhi/ota/{secret}/"
+
+
 def build_ota_url(host, server_port):
     return f"http://{host}:{server_port}/xiaozhi/ota/"
 
@@ -173,7 +182,10 @@ def parse_nvs_size(output):
 
 # ── main flow ────────────────────────────────────────────────────────────────
 
-def main():
+def main(argv=()):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--gateway", metavar="DNS_NAME", help="HTTPS gateway on port 443")
+    args = parser.parse_args(argv)
     lang = choose_language()
     print("\n" + "=" * 50)
     print(t(lang, "title"))
@@ -218,24 +230,29 @@ def main():
         except ValueError:
             pass
 
-    # Server address
-    print()
-    while True:
-        host = input(f"{t(lang, 'host_prompt')}: ").strip()
-        if validate_server_host(host):
-            break
-        print(t(lang, "host_bad"))
+    if args.gateway is not None:
+        secret = getpass.getpass("Device key / 设备密钥: ").strip()
+        ota_url = secure_ota_url(args.gateway, secret)
+        display_url = f"https://{args.gateway}/xiaozhi/ota/[redacted]/"
+    else:
+        # Server address
+        print()
+        while True:
+            host = input(f"{t(lang, 'host_prompt')}: ").strip()
+            if validate_server_host(host):
+                break
+            print(t(lang, "host_bad"))
 
-    while True:
-        server_port = input(f"{t(lang, 'server_port')}: ").strip() or "12800"
-        if validate_port(server_port):
-            server_port = str(int(server_port))
-            break
-        print(t(lang, "port_bad"))
+        while True:
+            server_port = input(f"{t(lang, 'server_port')}: ").strip() or "12800"
+            if validate_port(server_port):
+                server_port = str(int(server_port))
+                break
+            print(t(lang, "port_bad"))
 
-    # Confirm
-    print()
-    answer = input(t(lang, "confirm", port=port, host=host, server_port=server_port) + " ").strip().lower()
+        ota_url = display_url = build_ota_url(host, server_port)
+
+    answer = input(t(lang, "confirm", port=port, display_url=display_url) + " ").strip().lower()
     if answer not in ("y", "yes", "是", "确认"):
         print(t(lang, "aborted"))
         sys.exit(0)
@@ -259,7 +276,6 @@ def main():
         print(t(lang, "size_found", size=hex(size)))
 
         # Step 2: write NVS CSV
-        ota_url = build_ota_url(host, server_port)
         with open(csv_path, "w", newline="") as f:
             w = csv.writer(f)
             w.writerow(["key", "type", "encoding", "value"])
@@ -281,4 +297,4 @@ def main():
     print(t(lang, "ota_note"))
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

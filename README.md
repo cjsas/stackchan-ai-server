@@ -1,5 +1,7 @@
 # StackChan AI Server
 
+**Fork option:** [Single-device HTTPS/WSS gateway](docs/device-gateway.md). Keep the original ports private.
+
 <p align="center"><img src="stackchan-server/logo.png" alt="StackChan with a hand-drawn crown and angel wings" width="200" height="200"></p>
 
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)

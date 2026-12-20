@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (fork only)
+
+- Add an optional single-device TLS gateway, short-lived WSS authorization and `flash_nvs.py --gateway`. No change to the default LAN server.
+
 ## macOS 0.1.2 (Preview)
 
 - Brought the 2.8.0-beta.4 server fixes to the macOS download: server-side end-of-turn detection for the turn-based pipeline, compatible base URLs accepted with or without the trailing `/v1`, a configurable `openai_base_url`, and incoming-audio reporting in the log.

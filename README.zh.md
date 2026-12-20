@@ -1,5 +1,7 @@
 # StackChan AI Server
 
+**此 fork 新增**：[单设备 HTTPS/WSS 公网网关](docs/device-gateway.md)。请勿将原有明文端口暴露到公网。
+
 <p align="center"><img src="stackchan-server/logo.png" alt="戴手绘皇冠、带天使翅膀的 StackChan" width="200" height="200"></p>
 
 [![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
