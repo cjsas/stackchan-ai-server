@@ -4,7 +4,7 @@
 
 - Allow 15 seconds for TLS handshakes and request headers; classify gateway errors without logging raw requests or peer addresses.
 
-- Prime Gemini playback with one silent Opus packet, a 20 ms fade and bounded initial packet lead.
+- Limit Gemini Live downlink Opus to wideband at original gain. Remove experimental startup silence, fade and packet lead; keep captions. See [device observations](docs/stackchan-opus.md).
 
 - Stream Gemini output captions with paced audio independently of history.
 

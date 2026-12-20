@@ -225,6 +225,8 @@ Standalone 默认在回复音频发送完成、静默 15 秒后关闭语音通�
 
 ### 连续播放与多设备 Profile
 
+Gemini Live 下行保留 24 kHz 单声道 PCM 原始增益，每包 60 ms，Opus 编码带宽上限为宽带（音频通带 8 kHz）。其他提供商保持默认设置。[量产机对照记录](docs/stackchan-opus.md)。
+
 `audio_prebuffer_ms`（默认 300ms）是开始播放前累计的音频长度。提高它可明显减少上游网络或模型音频 chunk 抖动造成的断续，但会增加相同量级的首次出声延迟；`audio_prebuffer_max_wait_ms`（默认 900ms）限制最长等待时间。网络不稳定时建议从 `300 / 900` 开始，仍断续可试 `480 / 1200`；追求最快开口可设为 `120 / 500`。
 
 `device_profiles` 是一个以设备 WebSocket `Device-Id` 为键的 JSON 对象。未填写的字段自动继承全局设置；API Key 保持全局，不应放进 profile。例如：

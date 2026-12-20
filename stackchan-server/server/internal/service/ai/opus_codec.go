@@ -104,36 +104,21 @@ func resamplePCM16(pcm []int16, fromRate, toRate int) []int16 {
 
 // opusStreamEncoder buffers 24kHz PCM and emits complete 60ms OPUS frames on Encode calls.
 type opusStreamEncoder struct {
-	enc           *opus.Encoder
-	buf           []int16
-	prime         bool
-	fadeRemaining int
+	enc *opus.Encoder
+	buf []int16
 }
 
-const fadeSamples = serverSampleRate * 20 / 1000
-
-// Apply the ramp to private PCM, including across small provider chunks.
-func (e *opusStreamEncoder) appendPCM(pcm []int16) {
-	if len(pcm) == 0 {
-		return
-	}
-	if e.prime {
-		e.prime = false
-		e.buf = append(e.buf, make([]int16, serverFrameSamples)...)
-		e.fadeRemaining = fadeSamples
-	}
-	start := len(e.buf)
-	e.buf = append(e.buf, pcm...)
-	for i := 0; i < len(pcm) && e.fadeRemaining > 0; i++ {
-		e.buf[start+i] = int16(int(pcm[i]) * (fadeSamples - e.fadeRemaining) / (fadeSamples - 1))
-		e.fadeRemaining--
-	}
-}
-
-func newOpusStreamEncoder() (*opusStreamEncoder, error) {
+func newOpusStreamEncoder(provider string) (*opusStreamEncoder, error) {
 	enc, err := opus.NewEncoder(serverSampleRate, frameChannels, opus.AppVoIP)
 	if err != nil {
 		return nil, err
+	}
+	// Match the stock-device replay without scaling PCM. This excludes Hybrid,
+	// but libopus still chooses the exact mode (see docs/stackchan-opus.md).
+	if provider == "gemini" {
+		if err := enc.SetMaxBandwidth(opus.Wideband); err != nil {
+			return nil, fmt.Errorf("gemini opus bandwidth: %w", err)
+		}
 	}
 	return &opusStreamEncoder{enc: enc}, nil
 }
@@ -160,7 +145,7 @@ func (e *opusStreamEncoder) Flush() [][]byte {
 
 // Encode appends pcm to the internal buffer and returns any complete 60ms frames ready to send.
 func (e *opusStreamEncoder) Encode(pcm []int16) ([][]byte, error) {
-	e.appendPCM(pcm)
+	e.buf = append(e.buf, pcm...)
 	outBuf := make([]byte, 4096)
 	var frames [][]byte
 	for len(e.buf) >= serverFrameSamples {
