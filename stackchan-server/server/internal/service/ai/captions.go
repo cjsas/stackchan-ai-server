@@ -37,7 +37,7 @@ func (s *wsSession) queueCaption(delta string) {
 	if text == "" {
 		return
 	}
-	at := c.played + max(0, len(s.frameQueue)-2)
+	at := c.played + max(0, s.output.outstanding+len(s.frameQueue)-2)
 	if n := len(c.pending); n > 0 && c.pending[n-1].at == at {
 		c.pending[n-1].text = text
 		return
@@ -48,6 +48,10 @@ func (s *wsSession) queueCaption(delta string) {
 func (s *wsSession) emitCaption() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.emitCaptionLocked()
+}
+
+func (s *wsSession) emitCaptionLocked() {
 	c := &s.captions
 	if !s.playbackStarted || len(c.pending) == 0 || c.pending[0].at > c.played {
 		return

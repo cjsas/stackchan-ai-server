@@ -232,7 +232,7 @@ For the best chance of a smooth mainland-China deployment, use local or domestic
 
 ### Playback buffering and device profiles
 
-Gemini Live uses 24 kHz mono PCM at unchanged gain and 60 ms Opus packets with a wideband ceiling (8 kHz audio passband). Other providers keep their defaults. [Stock device comparison](docs/stackchan-opus.md).
+Gemini Live uses 24 kHz mono PCM at unchanged gain and 60 ms Opus packets with a wideband ceiling (8 kHz audio passband). After prebuffering, five silent packets add 300 ms before speech. Up to three speech packets go out together for a 120 ms lead; captions and stop follow estimated playback. Other providers keep their defaults. [Stock device comparison](docs/stackchan-opus.md).
 
 `audio_prebuffer_ms` defaults to `300`: it accumulates initial audio before playback so uneven upstream audio chunks do not become audible gaps. `audio_prebuffer_max_wait_ms` defaults to `900` and caps the wait. Try `480 / 1200` for unstable networks or `120 / 500` for faster first speech.
 

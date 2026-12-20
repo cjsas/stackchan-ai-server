@@ -4,7 +4,7 @@
 
 - Allow 15 seconds for TLS handshakes and request headers; classify gateway errors without logging raw requests or peer addresses.
 
-- Limit Gemini Live downlink Opus to wideband at original gain. Remove experimental startup silence, fade and packet lead; keep captions. See [device observations](docs/stackchan-opus.md).
+- Limit Gemini Live downlink Opus to wideband at original gain. Add five silent packets and up to 120 ms of speech lead without a fade. Pace captions and stop by estimated playback and wake on late packets. See [device observations](docs/stackchan-opus.md).
 
 - Stream Gemini output captions with paced audio independently of history.
 

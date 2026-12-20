@@ -56,6 +56,8 @@ type wsSession struct {
 	opusEnc          *opusStreamEncoder // non-nil only while model is speaking
 	isListening      bool
 	playbackStarted  bool
+	silence          [][]byte // immutable Gemini prefix, separate from the speech encoder
+	output           outputClock
 	captions         captionTrack
 	prebufferFrames  int
 	prebufferMaxWait time.Duration
@@ -64,6 +66,7 @@ type wsSession struct {
 	// frameQueue carries encoded OPUS frames to pacingLoop.
 	// A nil entry is a sentinel meaning "response ended — send tts:stop".
 	frameQueue chan []byte
+	frameReady chan struct{} // Gemini only: coalesced arrival hints
 
 	writeMu          sync.Mutex // serialises WebSocket writes
 	providerClosed   int32      // atomic: 1 when OnClose triggered conn.Close()
@@ -130,6 +133,15 @@ func HandleWS(w http.ResponseWriter, r *http.Request) {
 
 	// Wire provider callbacks → device WebSocket writes. Same callbacks for any
 	// backend (OpenAI Realtime, Gemini Live, ...) — see provider.go.
+	if provider == "gemini" {
+		s.frameReady = make(chan struct{}, 1)
+		prefix, err := geminiSilence()
+		if err != nil {
+			g.Log().Warning(ctx, "[WS] Gemini silence unavailable")
+		} else {
+			s.silence = prefix
+		}
+	}
 	cb := RealtimeCallbacks{
 		OnClose: func() {
 			// Provider session ended (error or normal). Close the device
@@ -177,6 +189,7 @@ func HandleWS(w http.ResponseWriter, r *http.Request) {
 			for _, frame := range frames {
 				select {
 				case s.frameQueue <- frame:
+					s.notifyFrame()
 				default:
 					g.Log().Warningf(ctx, "[WS] device=%s frame queue full, dropping frame", deviceID)
 				}
@@ -234,11 +247,13 @@ func HandleWS(w http.ResponseWriter, r *http.Request) {
 			for _, frame := range enc.Flush() {
 				select {
 				case s.frameQueue <- frame:
+					s.notifyFrame()
 				default:
 				}
 			}
 			select {
-			case s.frameQueue <- nil: // pacingLoop confirms physical playback completion
+			case s.frameQueue <- nil:
+				s.notifyFrame()
 			case <-ctx.Done():
 				return
 			}
@@ -292,37 +307,120 @@ func closeHAClient(ha *haWSClient) {
 // pacingLoop delivers OPUS frames to the device at a steady 60ms per frame.
 // A nil frame is a sentinel: send tts:stop and resume idle.
 func (s *wsSession) pacingLoop(ctx context.Context) {
-	ticker := time.NewTicker(frameDurationMs * time.Millisecond)
+	s.pace(ctx, func(frame []byte) { _ = s.sendAudio(frame) })
+}
+
+func (s *wsSession) notifyFrame() {
+	select {
+	case s.frameReady <- struct{}{}:
+	default:
+	}
+}
+
+const packetPeriod = frameDurationMs * time.Millisecond
+
+// The prefix must not change the encoder state or gain of the first word.
+func geminiSilence() ([][]byte, error) {
+	enc, err := newOpusStreamEncoder("gemini")
+	if err != nil {
+		return nil, err
+	}
+	return enc.Encode(make([]int16, 5*serverFrameSamples))
+}
+
+type outputClock struct {
+	prefix      [][]byte
+	firstDue    time.Time
+	burst       bool
+	outstanding int // speech packets sent but not yet played, including the current packet
+	ended       bool
+}
+
+func (s *wsSession) pace(ctx context.Context, send func([]byte)) {
+	var wake <-chan struct{}
+	ticker := time.NewTicker(packetPeriod)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			s.emitCaption()
-			if !s.isPlaybackStarted() {
+		case <-wake:
+		}
+		late := wake != nil
+		wake = nil
+		s.mu.Lock()
+		if !s.playbackStarted || ctx.Err() != nil {
+			s.mu.Unlock()
+			continue
+		}
+		o := &s.output
+		// Align the free-running ticker to tts:start, not the WebSocket handshake.
+		if !o.firstDue.IsZero() {
+			if left := time.Until(o.firstDue); left > 0 {
+				ticker.Reset(left)
+				s.mu.Unlock()
 				continue
+			}
+			o.firstDue = time.Time{}
+			ticker.Reset(packetPeriod)
+		}
+		if len(o.prefix) > 0 {
+			frame := o.prefix[0]
+			o.prefix = o.prefix[1:]
+			send(frame)
+			s.mu.Unlock()
+			continue
+		}
+		if !late && o.outstanding > 0 {
+			o.outstanding--
+			s.captions.played++
+		}
+		s.emitCaptionLocked()
+		// Only the first speech tick can send more than one packet. A short
+		// response may include the sentinel in the initial batch.
+		limit := 1
+		if o.burst {
+			limit = 3
+		}
+	tick:
+		for range limit {
+			if o.ended || ctx.Err() != nil {
+				break
 			}
 			select {
 			case frame := <-s.frameQueue:
 				if frame == nil {
-					// All frames delivered — tell device TTS is done.
-					_ = s.sendJSON(map[string]any{"type": "tts", "state": "stop"})
-					s.activity.playbackDone(time.Now())
-					if aware, ok := s.rt.(PlaybackStateAware); ok {
-						aware.SetPlaybackBusy(false)
-					}
-					s.rearmListening(ctx)
-				} else {
-					s.mu.Lock()
-					s.captions.played++
-					s.mu.Unlock()
-					s.activity.responding(time.Now())
-					_ = s.sendAudio(frame)
+					o.ended = true
+					break tick
 				}
+				if late {
+					ticker.Reset(packetPeriod)
+					late = false
+				}
+				o.burst = false
+				o.outstanding++
+				s.activity.responding(time.Now())
+				send(frame)
 			default:
-				// Queue empty this tick — nothing to send.
+				if o.outstanding == 0 {
+					wake = s.frameReady
+				}
+				break tick
 			}
+		}
+		done := o.ended && o.outstanding == 0
+		if done {
+			s.playbackStarted = false
+			_ = s.sendJSON(map[string]any{"type": "tts", "state": "stop"})
+		}
+		s.mu.Unlock()
+		if done {
+			s.activity.playbackDone(time.Now())
+			if aware, ok := s.rt.(PlaybackStateAware); ok {
+				aware.SetPlaybackBusy(false)
+			}
+			s.rearmListening(ctx)
 		}
 	}
 }
@@ -349,13 +447,18 @@ func (s *wsSession) startPlayback(force bool) {
 	defer s.mu.Unlock()
 	_ = s.sendJSON(map[string]any{"type": "llm", "emotion": "neutral"})
 	_ = s.sendJSON(map[string]any{"type": "tts", "state": "start"})
+	if len(s.silence) > 0 {
+		s.output = outputClock{prefix: s.silence, firstDue: time.Now().Add(packetPeriod), burst: true}
+	}
 }
 
 // drainFrameQueue discards all pending frames (called on abort or new response start).
 func (s *wsSession) drainFrameQueue() {
 	s.mu.Lock()
 	s.captions = captionTrack{}
-	s.mu.Unlock()
+	s.playbackStarted = false
+	s.output = outputClock{}
+	defer s.mu.Unlock()
 	for {
 		select {
 		case <-s.frameQueue:
