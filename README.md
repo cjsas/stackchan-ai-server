@@ -1,5 +1,7 @@
 # StackChan AI Server
 
+Gemini Live streams assistant captions to the device even when history is off.
+
 **Fork option:** [Single-device HTTPS/WSS gateway](docs/device-gateway.md). Keep the original ports private.
 
 [Stock StackChan: single-sector NVS walkthrough (Chinese)](docs/stock-stackchan.md).

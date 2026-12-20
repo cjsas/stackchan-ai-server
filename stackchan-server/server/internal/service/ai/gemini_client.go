@@ -109,8 +109,8 @@ func dialGeminiSession(
 	}
 	if aiBool(ctx, "conversation_history_enabled", false) {
 		setupBody["inputAudioTranscription"] = map[string]any{}
-		setupBody["outputAudioTranscription"] = map[string]any{}
 	}
+	setupBody["outputAudioTranscription"] = map[string]any{}
 	if enableTools || enableSearch {
 		tools := []map[string]any{}
 		if enableTools {
@@ -356,11 +356,17 @@ func (s *geminiSession) handleServerContent(sc map[string]any) {
 	if ot, ok := geminiField(sc, "output_transcription", "outputTranscription").(map[string]any); ok {
 		if text, _ := ot["text"].(string); text != "" {
 			s.outputTranscript.WriteString(text)
+			if s.cb.OnCaption != nil && s.speaking {
+				s.cb.OnCaption(text)
+			}
 		}
 	}
 
 	// interrupted: barge-in. Treat as turn end so device gets tts:stop.
 	if intr, _ := sc["interrupted"].(bool); intr {
+		if s.cb.OnCaption != nil {
+			s.cb.OnCaption("")
+		}
 		s.flushTranscripts(true)
 		s.endSpeaking()
 	} else if done, _ := geminiField(sc, "turn_complete", "turnComplete").(bool); done {
@@ -463,6 +469,10 @@ func (s *geminiSession) startSpeakingOnce() {
 		g.Log().Infof(s.logCtx, "[GM] response started")
 		if s.cb.OnStart != nil {
 			s.cb.OnStart()
+			// Transcription can precede the first audio packet.
+			if s.cb.OnCaption != nil && s.outputTranscript.Len() > 0 {
+				s.cb.OnCaption(s.outputTranscript.String())
+			}
 		}
 	}
 }

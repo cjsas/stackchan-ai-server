@@ -2,6 +2,8 @@
 
 ## Unreleased (fork only)
 
+- Stream Gemini output captions with paced audio independently of history.
+
 - Document the stock StackChan macOS workflow and include layout-specific, non-flashing NVS helpers.
 
 - Add an optional single-device TLS gateway, short-lived WSS authorization and `flash_nvs.py --gateway`. No change to the default LAN server.

@@ -1,5 +1,7 @@
 # StackChan AI Server
 
+Gemini Live 可在关闭对话历史时向原厂设备推送 AI 回复字幕。
+
 **此 fork 新增**：[单设备 HTTPS/WSS 公网网关](docs/device-gateway.md)。请勿将原有明文端口暴露到公网。
 
 [量产 StackChan 原厂固件接入 Gemini Live：Mac 单扇区修改实测](docs/stock-stackchan.md)。

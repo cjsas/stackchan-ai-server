@@ -56,6 +56,7 @@ type wsSession struct {
 	opusEnc          *opusStreamEncoder // non-nil only while model is speaking
 	isListening      bool
 	playbackStarted  bool
+	captions         captionTrack
 	prebufferFrames  int
 	prebufferMaxWait time.Duration
 	prebufferTimer   *time.Timer
@@ -146,12 +147,13 @@ func HandleWS(w http.ResponseWriter, r *http.Request) {
 			_ = s.sendJSON(map[string]any{"type": "stt", "text": text})
 		},
 
+		OnCaption: s.queueCaption,
 		OnText: func(text string) {
 			if err := appendConversation(ctx, deviceID, s.sessionID, provider, "assistant", text); err != nil {
 				g.Log().Warning(ctx, "[HISTORY] could not save assistant transcript")
 			}
 			s.logTurnLatency(ctx, "llm")
-			g.Log().Infof(ctx, "[WS] device=%s LLM: %q", deviceID, text)
+			g.Log().Infof(ctx, "[WS] device=%s reply complete", deviceID)
 		},
 
 		OnAudio: func(pcm []int16) { // encode and enqueue; pacingLoop sends at 60ms
@@ -297,6 +299,7 @@ func (s *wsSession) pacingLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			s.emitCaption()
 			if !s.isPlaybackStarted() {
 				continue
 			}
@@ -311,6 +314,9 @@ func (s *wsSession) pacingLoop(ctx context.Context) {
 					}
 					s.rearmListening(ctx)
 				} else {
+					s.mu.Lock()
+					s.captions.played++
+					s.mu.Unlock()
 					s.activity.responding(time.Now())
 					_ = s.sendAudio(frame)
 				}
@@ -340,13 +346,16 @@ func (s *wsSession) startPlayback(force bool) {
 		s.prebufferTimer.Stop()
 		s.prebufferTimer = nil
 	}
-	s.mu.Unlock()
+	defer s.mu.Unlock()
 	_ = s.sendJSON(map[string]any{"type": "llm", "emotion": "neutral"})
 	_ = s.sendJSON(map[string]any{"type": "tts", "state": "start"})
 }
 
 // drainFrameQueue discards all pending frames (called on abort or new response start).
 func (s *wsSession) drainFrameQueue() {
+	s.mu.Lock()
+	s.captions = captionTrack{}
+	s.mu.Unlock()
 	for {
 		select {
 		case <-s.frameQueue:
