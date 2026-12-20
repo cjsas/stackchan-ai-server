@@ -49,7 +49,7 @@ func (s *wsSession) emitCaption() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := &s.captions
-	if !s.playbackStarted || len(c.pending) == 0 || c.pending[0].at > c.played {
+	if !s.playbackStarted || len(c.pending) == 0 || c.pending[0].at > c.played-s.lead {
 		return
 	}
 	text := c.pending[0].text

@@ -2,6 +2,8 @@
 
 ## Unreleased (fork only)
 
+- Prime Gemini playback with one silent Opus packet, a 20 ms fade and bounded initial packet lead.
+
 - Stream Gemini output captions with paced audio independently of history.
 
 - Document the stock StackChan macOS workflow and include layout-specific, non-flashing NVS helpers.

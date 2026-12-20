@@ -56,6 +56,8 @@ type wsSession struct {
 	opusEnc          *opusStreamEncoder // non-nil only while model is speaking
 	isListening      bool
 	playbackStarted  bool
+	warmStart        bool
+	lead             int // frames delivered ahead of the playback clock
 	captions         captionTrack
 	prebufferFrames  int
 	prebufferMaxWait time.Duration
@@ -203,6 +205,9 @@ func HandleWS(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.mu.Lock()
+			enc.prime = provider == "gemini"
+			s.warmStart = enc.prime
+			s.lead = 0
 			s.opusEnc = enc
 			s.playbackStarted = false
 			s.mu.Unlock()
@@ -300,44 +305,68 @@ func (s *wsSession) pacingLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			s.emitCaption()
-			if !s.isPlaybackStarted() {
-				continue
-			}
-			select {
-			case frame := <-s.frameQueue:
-				if frame == nil {
-					// All frames delivered — tell device TTS is done.
-					_ = s.sendJSON(map[string]any{"type": "tts", "state": "stop"})
-					s.activity.playbackDone(time.Now())
-					if aware, ok := s.rt.(PlaybackStateAware); ok {
-						aware.SetPlaybackBusy(false)
-					}
-					s.rearmListening(ctx)
-				} else {
-					s.mu.Lock()
-					s.captions.played++
-					s.mu.Unlock()
-					s.activity.responding(time.Now())
-					_ = s.sendAudio(frame)
+			frames, stop := s.nextAudioTick()
+			if stop {
+				// All frames delivered — tell device TTS is done.
+				_ = s.sendJSON(map[string]any{"type": "tts", "state": "stop"})
+				s.activity.playbackDone(time.Now())
+				if aware, ok := s.rt.(PlaybackStateAware); ok {
+					aware.SetPlaybackBusy(false)
 				}
-			default:
-				// Queue empty this tick — nothing to send.
+				s.rearmListening(ctx)
+			}
+			for _, frame := range frames {
+				s.activity.responding(time.Now())
+				_ = s.sendAudio(frame)
 			}
 		}
 	}
 }
 
-func (s *wsSession) isPlaybackStarted() bool {
+func (s *wsSession) startThreshold() int {
+	if s.warmStart {
+		return s.prebufferFrames + 1
+	} // don't count the silent frame
+	return s.prebufferFrames
+}
+
+// Send silence alone. On the next tick, pre-send up to two extra packets.
+// Retain a packet in the queue (possibly the stop marker) and let the
+// playback clock catch up before stopping. A starvation tick spends lead.
+func (s *wsSession) nextAudioTick() ([][]byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.playbackStarted
+	if !s.playbackStarted {
+		return nil, false
+	}
+	n := len(s.frameQueue)
+	if n == 0 || (s.lead > 0 && n == 1 && s.opusEnc == nil) {
+		if s.lead > 0 {
+			s.lead--
+		}
+		return nil, false
+	}
+	first := <-s.frameQueue
+	if first == nil {
+		s.playbackStarted = false
+		return nil, true
+	}
+	frames := [][]byte{first}
+	if s.warmStart && s.captions.played == 1 {
+		for len(frames) < 3 && len(s.frameQueue) > 1 {
+			frames = append(frames, <-s.frameQueue)
+			s.lead++
+		}
+	}
+	s.captions.played += len(frames)
+	return frames, false
 }
 
 // startPlayback waits for a small, configurable jitter buffer before sending
 // tts:start. It prevents short upstream delivery gaps from becoming audible.
 func (s *wsSession) startPlayback(force bool) {
 	s.mu.Lock()
-	if s.playbackStarted || s.opusEnc == nil || (!force && len(s.frameQueue) < s.prebufferFrames) {
+	if s.playbackStarted || s.opusEnc == nil || (!force && len(s.frameQueue) < s.startThreshold()) {
 		s.mu.Unlock()
 		return
 	}
@@ -355,7 +384,7 @@ func (s *wsSession) startPlayback(force bool) {
 func (s *wsSession) drainFrameQueue() {
 	s.mu.Lock()
 	s.captions = captionTrack{}
-	s.mu.Unlock()
+	defer s.mu.Unlock()
 	for {
 		select {
 		case <-s.frameQueue:
