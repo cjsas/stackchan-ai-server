@@ -38,13 +38,25 @@ func newGateway(host, key string, target *url.URL, ttl time.Duration) *gateway {
 		p.Out.Header.Del("Cookie")
 		p.Out.Header.Set("Device-Id", p.In.Header.Get("Device-Id"))
 	}}
+	proxy.ErrorLog = log.New(safeErrors{}, "", 0)
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		log.Printf("stage=wss upstream_status=%d", resp.StatusCode)
+		return nil
+	}
 	return &gateway{host: host, path: "/xiaozhi/ota/" + key + "/", ttl: ttl, proxy: proxy}
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	stage := "http"
+	if r.URL.Path == "/xiaozhi/ws" {
+		stage = "wss"
+	} else if strings.HasPrefix(r.URL.Path, "/xiaozhi/ota/") {
+		stage = "ota"
+	}
 	id := r.Header.Get("Device-Id")
 	if r.TLS == nil || id == "" || len(id) > 128 || r.URL.RawQuery != "" || r.URL.RawPath != "" {
+		log.Printf("stage=%s result=invalid_request", stage)
 		w.WriteHeader(401)
 		return
 	}
@@ -58,20 +70,38 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.expires = time.Now().Add(g.ttl)
 		g.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"websocket": map[string]any{"url": "wss://" + g.host + "/xiaozhi/ws", "token": token, "version": 3}})
+		if err := json.NewEncoder(w).Encode(map[string]any{"websocket": map[string]any{"url": "wss://" + g.host + "/xiaozhi/ws", "token": token, "version": 3}}); err != nil {
+			log.Print("stage=ota result=write_error")
+		} else {
+			log.Print("stage=ota result=issued")
+		}
 		return
 	}
 	if r.Method != "GET" || r.URL.Path != "/xiaozhi/ws" || !websocket.IsWebSocketUpgrade(r) || r.ContentLength != 0 || r.Header.Get("Origin") != "" {
+		log.Printf("stage=%s result=denied", stage)
 		w.WriteHeader(401)
 		return
 	}
 	g.mu.Lock()
-	if id != g.device || !time.Now().Before(g.expires) || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte(g.bearer)) != 1 {
+	reason := ""
+	switch {
+	case g.device == "":
+		reason = "no_grant"
+	case id != g.device:
+		reason = "device_mismatch"
+	case !time.Now().Before(g.expires):
+		reason = "expired"
+	case subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte(g.bearer)) != 1:
+		reason = "invalid_token"
+	}
+	if reason != "" {
+		log.Printf("stage=wss result=%s", reason)
 		g.mu.Unlock()
 		w.WriteHeader(401)
 		return
 	}
 	if g.busy {
+		log.Print("stage=wss result=busy")
 		g.mu.Unlock()
 		w.WriteHeader(409)
 		return
@@ -79,7 +109,34 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.busy = true
 	g.mu.Unlock()
 	defer func() { g.mu.Lock(); g.busy = false; g.mu.Unlock() }()
+	log.Print("stage=wss result=authorized")
 	g.proxy.ServeHTTP(w, r)
+}
+
+// Never forward raw net/http errors: they can contain peer addresses or URLs.
+type safeErrors struct{}
+
+func (safeErrors) Write(b []byte) (int, error) {
+	line := string(b)
+	stage := "http"
+	if strings.HasPrefix(line, "http: TLS handshake error") {
+		stage = "tls"
+	} else if strings.HasPrefix(line, "http: proxy error") {
+		stage = "upstream"
+	}
+	result := "error"
+	switch {
+	case strings.Contains(line, "i/o timeout"):
+		result = "timeout"
+	case strings.Contains(line, "connection reset"):
+		result = "reset"
+	case strings.Contains(line, "certificate"):
+		result = "certificate"
+	case strings.Contains(line, "EOF"):
+		result = "eof"
+	}
+	log.Printf("stage=%s result=%s", stage, result)
+	return len(b), nil
 }
 
 func main() {
@@ -94,6 +151,6 @@ func main() {
 		log.Fatal("invalid device-key file")
 	}
 	target, _ := url.Parse("http://127.0.0.1:12800")
-	srv := http.Server{Addr: ":443", Handler: newGateway(host, key, target, time.Hour), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	srv := http.Server{Addr: ":443", Handler: newGateway(host, key, target, time.Hour), ErrorLog: log.New(safeErrors{}, "", 0), ReadHeaderTimeout: 15 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	log.Fatal(srv.ListenAndServeTLS(filepath.Join(dir, "fullchain.pem"), filepath.Join(dir, "privkey.pem")))
 }
